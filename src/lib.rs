@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-landlock-lsm: landlock lsm component model.
 //!
 //! Real implementation: lsms, events, validation, deterministic storage.
