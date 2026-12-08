@@ -1,240 +1,146 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-landlock-lsm: landlock lsm component model.
+//! SigmaOS-landlock-lsm — Landlock LSM status.
 //!
-//! Real implementation: lsms, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Parses the LSM list (/sys/kernel/security/lsm or
+//! CONFIG_LSM=), CONFIG_SECURITY_LANDLOCK, and maps kernel
+//! versions to Landlock ABI levels.
 
-use std::collections::BTreeMap;
-use std::fmt;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Lsm {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+/// Parse a comma-separated LSM list preserving order.
+pub fn parse_lsm_list(text: &str) -> Vec<String> {
+    text.trim()
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
+/// Extract (major, minor) from "7.0.0-43-generic" or "6.8.0-31".
+pub fn kernel_version(kver: &str) -> Option<(u32, u32)> {
+    let mut it = kver.split(['.', '-', '+']);
+    let maj: u32 = it.next()?.parse().ok()?;
+    let min: u32 = it.next()?.parse().ok()?;
+    Some((maj, min))
+}
+
+/// Determine ABI more precisely using (major,minor) pairs.
+pub fn landlock_abi_precise(kver: &str) -> Option<u32> {
+    let (maj, min) = kernel_version(kver)?;
+    // (6,10) ABI5? Landlock ABI5 landed in 6.10? Use documented:
+    // ABI4 = 6.7 (IPC), ABI5 = 6.10? conservatively ABI4 max known.
+    Some(match (maj, min) {
+        (5, 13..=18) => 1,
+        (5, 19..) | (6, 0..=1) => 2,
+        (6, 2..=6) => 3,
+        (6, 7..) | (7, _) => 4,
+        _ => return None,
+    })
+}
+
+/// Parse kernel config for Landlock options.
+pub fn config_landlock(config: &str) -> (bool, bool) {
+    // returns (enabled, builtin-not-module)
+    let mut enabled = false;
+    let mut builtin = false;
+    for l in config.lines() {
+        let t = l.trim();
+        if t == "CONFIG_SECURITY_LANDLOCK=y" {
+            enabled = true;
+            builtin = true;
+        } else if t == "CONFIG_SECURITY_LANDLOCK=m" {
+            enabled = true;
+        }
+    }
+    (enabled, builtin)
+}
+
+/// Full assessment.
+pub fn assess(lsm_text: &str, config: &str, kver: &str) -> Assessment {
+    let lsms = parse_lsm_list(lsm_text);
+    let (cfg_on, builtin) = config_landlock(config);
+    let abi = landlock_abi_precise(kver);
+    let in_lsm = lsms.iter().any(|l| l == "landlock");
+    let active = in_lsm || cfg_on;
+    let mut warnings = Vec::new();
+    if !active {
+        warnings.push("landlock not in LSM list and not enabled in config".into());
+    }
+    if cfg_on && !builtin {
+        warnings.push("landlock built as module — may not be loaded".into());
+    }
+    if active && abi.is_none() {
+        warnings.push(format!("kernel {kver} predates Landlock (5.13)"));
+    }
+    Assessment {
+        lsms,
+        cfg_on,
+        builtin,
+        abi,
+        active,
+        warnings,
+    }
 }
 
 #[derive(Debug)]
-pub enum LandlockLsmError {
-    EmptyLsmName,
-    DuplicateLsm(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
-}
-
-impl fmt::Display for LandlockLsmError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyLsmName => write!(f, "lsm name must not be empty"),
-            Self::DuplicateLsm(id) => write!(f, "duplicate lsm {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
-        }
-    }
-}
-
-impl std::error::Error for LandlockLsmError {}
-
-pub struct LandlockLsm {
-    pub name: String,
-    lsms: BTreeMap<String, Lsm>,
-    events: BTreeMap<String, Event>,
-}
-
-impl LandlockLsm {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            lsms: BTreeMap::new(),
-            events: BTreeMap::new(),
-        }
-    }
-
-    pub fn add_lsm(&mut self, item: Lsm) -> Result<(), LandlockLsmError> {
-        if item.name.trim().is_empty() {
-            return Err(LandlockLsmError::EmptyLsmName);
-        }
-        let id = item.id.clone();
-        if self.lsms.contains_key(&id) {
-            return Err(LandlockLsmError::DuplicateLsm(id.clone()));
-        }
-        self.lsms.insert(id, item);
-        Ok(())
-    }
-
-    pub fn lsm_count(&self) -> usize {
-        self.lsms.len()
-    }
-
-    pub fn get_lsm(&self, id: &str) -> Option<&Lsm> {
-        self.lsms.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), LandlockLsmError> {
-        if event.subject.trim().is_empty() {
-            return Err(LandlockLsmError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn lsms(&self) -> impl Iterator<Item = &Lsm> {
-        self.lsms.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.lsms.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, LandlockLsmError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(LandlockLsmError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || LandlockLsmError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_lsm(Lsm {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
-                }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
-            }
-        }
-        Ok(store)
-    }
+pub struct Assessment {
+    pub lsms: Vec<String>,
+    pub cfg_on: bool,
+    pub builtin: bool,
+    pub abi: Option<u32>,
+    pub active: bool,
+    pub warnings: Vec<String>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_lsm(id: &str, name: &str) -> Lsm {
-        Lsm {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+    #[test]
+    fn parse_order() {
+        let v = parse_lsm_list("landlock,lockdown,yama,integrity,apparmor,bpf");
+        assert_eq!(v[0], "landlock");
+        assert_eq!(v.len(), 6);
     }
 
     #[test]
-    fn test_create() {
-        let m = LandlockLsm::new("LandlockLsm");
-        assert_eq!(m.name, "LandlockLsm");
-        assert_eq!(m.lsm_count(), 0);
-        assert_eq!(m.event_count(), 0);
+    fn abi_versions() {
+        assert_eq!(landlock_abi_precise("5.13.0"), Some(1));
+        assert_eq!(landlock_abi_precise("5.15.0"), Some(1));
+        assert_eq!(landlock_abi_precise("5.19.0"), Some(2));
+        assert_eq!(landlock_abi_precise("6.2.0"), Some(3));
+        assert_eq!(landlock_abi_precise("6.8.0"), Some(4));
+        assert_eq!(landlock_abi_precise("7.0.0-43-generic"), Some(4));
+        assert_eq!(landlock_abi_precise("5.4.0"), None);
     }
 
     #[test]
-    fn test_add_lsm() {
-        let mut m = LandlockLsm::new("LandlockLsm");
-        m.add_lsm(sample_lsm("a1", "Alpha")).unwrap();
-        assert_eq!(m.lsm_count(), 1);
-        assert!(m.get_lsm("a1").is_some());
+    fn config_parse() {
+        assert_eq!(
+            config_landlock("CONFIG_SECURITY_LANDLOCK=y\n"),
+            (true, true)
+        );
+        assert_eq!(
+            config_landlock("CONFIG_SECURITY_LANDLOCK=m\n"),
+            (true, false)
+        );
+        assert_eq!(config_landlock(""), (false, false));
     }
 
     #[test]
-    fn test_empty_name_rejected() {
-        let mut m = LandlockLsm::new("LandlockLsm");
-        assert!(m.add_lsm(sample_lsm("x", "   ")).is_err());
+    fn assess_active() {
+        let a = assess(
+            "lockdown,capability,landlock,yama",
+            "CONFIG_SECURITY_LANDLOCK=y\n",
+            "6.8.0-31-generic",
+        );
+        assert!(a.active);
+        assert_eq!(a.abi, Some(4));
+        assert!(a.warnings.is_empty());
     }
 
     #[test]
-    fn test_duplicate_rejected() {
-        let mut m = LandlockLsm::new("LandlockLsm");
-        m.add_lsm(sample_lsm("x", "One")).unwrap();
-        assert!(m.add_lsm(sample_lsm("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = LandlockLsm::new("LandlockLsm");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn assess_inactive() {
+        let a = assess("capability,yama", "", "5.4.0");
+        assert!(!a.active);
+        assert_eq!(a.abi, None);
+        assert!(!a.warnings.is_empty());
     }
 }

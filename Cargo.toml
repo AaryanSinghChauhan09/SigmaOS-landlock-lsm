@@ -8,3 +8,7 @@ description = "SigmaOS landlock-lsm component - security"
 [lib]
 name = "landlock_lsm"
 path = "src/lib.rs"
+
+[[bin]]
+name = "SigmaOS-landlock-lsm"
+path = "src/main.rs"
