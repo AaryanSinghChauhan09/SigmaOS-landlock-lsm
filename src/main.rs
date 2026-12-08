@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use landlock_lsm::*;
 
 fn main() {

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-landlock-lsm — Landlock LSM status.
 //!
 //! Parses the LSM list (/sys/kernel/security/lsm or
