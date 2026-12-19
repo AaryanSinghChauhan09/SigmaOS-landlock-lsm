@@ -1,6 +1,6 @@
 ---
 name: sigmaos-landlock-lsm-maintenance
-description: Maintain SigmaOS-landlock-lsm (system): Landlock LSM
+description: "Maintain SigmaOS-landlock-lsm (system): Landlock LSM"
 ---
 
 # SigmaOS-landlock-lsm Maintenance & Parity Skill
