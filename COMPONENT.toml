@@ -7,7 +7,7 @@ description = "Landlock LSM status"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["SigmaOS-landlock-lsm", "sigmaos-landlock-lsm"]
 depends_on = []
 
 [maturity]
