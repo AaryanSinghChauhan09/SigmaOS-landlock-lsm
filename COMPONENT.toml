@@ -3,7 +3,7 @@ name = "SigmaOS-landlock-lsm"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "SigmaOS-landlock-lsm — Security component for SigmaOS."
+description = "Landlock LSM status"
 upstream = []
 
 [contract]
