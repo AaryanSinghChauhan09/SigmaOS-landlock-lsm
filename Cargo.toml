@@ -3,7 +3,7 @@ name = "SigmaOS-landlock-lsm"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS landlock-lsm component - security"
+description = "Landlock LSM status"
 
 [lib]
 name = "landlock_lsm"
