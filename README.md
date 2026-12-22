@@ -1,6 +1,6 @@
 # SigmaOS-landlock-lsm
 
-- **Description:** SigmaOS-landlock-lsm — Security component for SigmaOS.
+- **Description:** Landlock LSM status
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~170 non-empty LOC
 - **Tests:** `tests/` present

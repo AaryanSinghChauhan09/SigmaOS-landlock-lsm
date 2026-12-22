@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** Landlock LSM
+- **Description:** Landlock LSM status
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-landlock-lsm` · Version `0.1.0` · Kind `security` · Category `Security`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
