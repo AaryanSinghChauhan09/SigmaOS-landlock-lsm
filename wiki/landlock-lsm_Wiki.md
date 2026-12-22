@@ -4,7 +4,7 @@ Landlock LSM
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `SigmaOS-landlock-lsm`, `sigmaos-landlock-lsm`
 - **Maturity:** Implemented
 - **Language:** rust
 
